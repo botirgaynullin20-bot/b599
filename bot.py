@@ -12,8 +12,8 @@ from telegram.ext import (
 )
 
 # ============ SOZLAMALAR ============
-TOKEN = "7749344012:AAEaPg-FuKehZUWykH2zExPXHXZLXcovJNQ"
-OWNER_ID = 5067550572  # o'z Telegram ID raqamingizni yozing
+TOKEN = "BOTFATHER_TOKENINGIZ"
+OWNER_ID = 123456789  # o'zingizning Telegram ID raqamingiz
 # ===================================
 
 logging.basicConfig(
@@ -21,6 +21,9 @@ logging.basicConfig(
     level=logging.INFO,
 )
 log = logging.getLogger(__name__)
+
+# Admin inbox xabari -> foydalanuvchi chat_id xaritasi
+ADMIN_INBOX_MAP: dict[int, int] = {}  # {admin_msg_id: user_chat_id}
 
 
 def sender_display_and_link(user):
@@ -30,20 +33,20 @@ def sender_display_and_link(user):
         return user.full_name or "Ismsiz foydalanuvchi", f"tg://user?id={user.id}"
 
 
-# /start komandasi – endi foydalanuvchiga faqat oddiy salom beradi
+# /start komandasi – foydalanuvchiga oddiy salom
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Salom bu men Botir Anonymous Botman. Men sizni xohlagan xabaringizni anonim tarzda adminga jo'nataman!"
+        "Salom! Bu bot orqali yuborgan xabaringiz anonim tarzda adminga yetkaziladi."
     )
 
 
-# Matnli xabarlarni egaga yuborish
+# Oddiy foydalanuvchidan kelgan matnli xabarni adminga uzatish
 async def relay_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     msg_text = update.message.text or ""
     disp, link = sender_display_and_link(user)
 
-    # Faqat egaga yuboriladigan xabar
+    # Adminga yuboriladigan xabar (kim yozgani ko'rinadi, havola bosiladigan)
     admin_text = (
         "<b>Yangi xabar</b>\n\n"
         f"{html.escape(msg_text)}\n\n"
@@ -53,22 +56,101 @@ async def relay_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"Vaqt: <code>{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</code>"
     )
 
-    await context.bot.send_message(
+    # Adminga xabar jo'natamiz VA admin tomondagi message_id ni xaritaga yozamiz
+    admin_msg = await context.bot.send_message(
         chat_id=OWNER_ID,
         text=admin_text,
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
     )
+    ADMIN_INBOX_MAP[admin_msg.message_id] = user.id
 
-    # Yuboruvchiga faqat qisqa tasdiq xabari
-    await update.message.reply_text("Xabaringiz anonim tarzda yuborildi! Agar javob olishni istasangiz botni o'chirmang")
+    # Yuboruvchiga qisqa tasdiq
+    await update.message.reply_text(
+        "Xabaringiz anonim tarzda yuborildi! Admindan javob kelsa shu yerdan ko'rasiz ✅"
+    )
+
+
+# ADMIN: reply-to orqali javob berish (username ko'rinmaydi)
+async def admin_reply_bridge(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # Faqat admin uchun
+    if update.effective_user.id != OWNER_ID:
+        return
+
+    # Admin xabari qaysi bot xabariga reply bo'lgan?
+    if not update.message or not update.message.reply_to_message:
+        return
+
+    replied_id = update.message.reply_to_message.message_id
+    target_chat_id = ADMIN_INBOX_MAP.get(replied_id)
+
+    if not target_chat_id:
+        await update.message.reply_text(
+            "Kimga yuborishni topa olmadim. Iltimos, aynan bot yuborgan xabarga reply qiling."
+        )
+        return
+
+    # Admin yozgan matnni foydalanuvchiga bot nomidan yuboramiz
+    txt = update.message.text or ""
+    if not txt:
+        await update.message.reply_text("Yuboriladigan matn topilmadi.")
+        return
+
+    try:
+        await context.bot.send_message(chat_id=target_chat_id, text=txt)
+        await update.message.reply_text("Yuborildi ✅")
+    except Exception as e:
+        log.exception("Admin javob yuborishda xatolik: %s", e)
+        await update.message.reply_text("Yuborishda xatolik yuz berdi.")
+
+
+# ADMIN: /reply <user_id> <matn> zaxira buyruq
+async def reply_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != OWNER_ID:
+        return
+
+    if len(context.args) < 2:
+        await update.message.reply_text("Foydalanish: /reply <user_id> <matn>")
+        return
+
+    try:
+        target = int(context.args[0])
+    except ValueError:
+        await update.message.reply_text("user_id butun raqam bo‘lishi kerak.")
+        return
+
+    text = " ".join(context.args[1:])
+    if not text.strip():
+        await update.message.reply_text("Matn bo'sh bo'lmasin.")
+        return
+
+    try:
+        await context.bot.send_message(chat_id=target, text=text)
+        await update.message.reply_text("Yuborildi ✅")
+    except Exception as e:
+        log.exception("Admin /reply yuborishda xatolik: %s", e)
+        await update.message.reply_text("Yuborishda xatolik yuz berdi.")
 
 
 def main():
     app = Application.builder().token(TOKEN).build()
 
+    # Foydalanuvchi buyruqlari
     app.add_handler(CommandHandler("start", start))
+
+    # Admin buyruqlari
+    app.add_handler(CommandHandler("reply", reply_cmd))
+
+    # Foydalanuvchi matnlari -> adminga relay
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, relay_text))
+
+    # Adminning reply-to xabarlari -> foydalanuvchiga uzatish
+    app.add_handler(
+        MessageHandler(
+            filters.User(user_id=OWNER_ID) & filters.REPLY & filters.TEXT,
+            admin_reply_bridge,
+        )
+    )
 
     print("Bot ishga tushdi...")
     app.run_polling()
