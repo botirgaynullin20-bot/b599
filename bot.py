@@ -12,8 +12,8 @@ from telegram.ext import (
 )
 
 # ============ SOZLAMALAR ============
-TOKEN = "BOTFATHER_TOKENINGIZ"
-OWNER_ID = 123456789  # o'zingizning Telegram ID raqamingiz
+TOKEN = "7749344012:AAEaPg-FuKehZUWykH2zExPXHXZLXcovJNQ"
+OWNER_ID = 5067550572  # o'zingizning Telegram ID raqamingiz
 # ===================================
 
 logging.basicConfig(
